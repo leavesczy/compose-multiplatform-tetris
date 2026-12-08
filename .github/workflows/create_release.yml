@@ -116,7 +116,12 @@ jobs:
 
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
             mv "$OUT_DIR"/exe/*.exe "./ready-to-upload/${APP_NAME}-${{ matrix.platform }}.exe"
-            7z a -tzip "./ready-to-upload/${APP_NAME}-${{ matrix.platform }}.zip" "$APP_DIR"
+            # Zip from the parent of APP_DIR so the archive root is just
+            # the app folder, not desktopApp/build/compose/binaries/...
+            (
+              cd "$(dirname "$APP_DIR")"
+              7z a -tzip "$OLDPWD/ready-to-upload/${APP_NAME}-${{ matrix.platform }}.zip" "$(basename "$APP_DIR")"
+            )
 
           elif [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
             mv "$OUT_DIR"/rpm/*.rpm "./ready-to-upload/${APP_NAME}-${{ matrix.platform }}.rpm"
