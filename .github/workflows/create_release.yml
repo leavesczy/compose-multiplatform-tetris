@@ -82,28 +82,48 @@ jobs:
         run: |
           set -euo pipefail
           OUT_DIR="desktopApp/build/compose/binaries/main-release"
-          APP_DIR="$OUT_DIR/app/compose-multiplatform-tetris"
+          APP_NAME="compose-multiplatform-tetris"
           mkdir -p ./ready-to-upload
 
-          if [ ! -d "$APP_DIR/runtime" ]; then
-            echo "Missing slim runtime at $APP_DIR/runtime"
+          # jpackage layouts differ by OS:
+          # Windows: app/<name>/runtime
+          # Linux:   app/<name>/lib/runtime
+          # macOS:   app/<name>.app/Contents/runtime
+          if [[ "${{ matrix.os }}" == macos-* ]]; then
+            APP_DIR="$OUT_DIR/app/${APP_NAME}.app"
+            RUNTIME_DIR="$APP_DIR/Contents/runtime"
+          elif [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
+            APP_DIR="$OUT_DIR/app/${APP_NAME}"
+            RUNTIME_DIR="$APP_DIR/lib/runtime"
+          else
+            APP_DIR="$OUT_DIR/app/${APP_NAME}"
+            RUNTIME_DIR="$APP_DIR/runtime"
+          fi
+
+          if [ ! -d "$RUNTIME_DIR" ]; then
+            echo "Missing slim runtime at $RUNTIME_DIR"
+            echo "Contents of $OUT_DIR/app:"
+            ls -la "$OUT_DIR/app" || true
             exit 1
           fi
-          if [ -f "$APP_DIR/runtime/bin/libcef.dll" ] || [ -f "$APP_DIR/runtime/lib/libcef.so" ]; then
+          if [ -f "$RUNTIME_DIR/bin/libcef.dll" ] \
+            || [ -f "$RUNTIME_DIR/lib/libcef.so" ] \
+            || [ -f "$RUNTIME_DIR/lib/libcef.dylib" ] \
+            || [ -d "$APP_DIR/Contents/Frameworks/Chromium Embedded Framework.framework" ]; then
             echo "Refusing to publish a runtime that embeds JCEF/Chromium"
             exit 1
           fi
 
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
-            mv "$OUT_DIR"/exe/*.exe "./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.exe"
-            7z a -tzip "./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.zip" "$APP_DIR"
+            mv "$OUT_DIR"/exe/*.exe "./ready-to-upload/${APP_NAME}-${{ matrix.platform }}.exe"
+            7z a -tzip "./ready-to-upload/${APP_NAME}-${{ matrix.platform }}.zip" "$APP_DIR"
 
           elif [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
-            mv "$OUT_DIR"/rpm/*.rpm "./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.rpm"
-            mv "$OUT_DIR"/deb/*.deb "./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.deb"
+            mv "$OUT_DIR"/rpm/*.rpm "./ready-to-upload/${APP_NAME}-${{ matrix.platform }}.rpm"
+            mv "$OUT_DIR"/deb/*.deb "./ready-to-upload/${APP_NAME}-${{ matrix.platform }}.deb"
 
           else
-            mv "$OUT_DIR"/dmg/*.dmg "./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.dmg"
+            mv "$OUT_DIR"/dmg/*.dmg "./ready-to-upload/${APP_NAME}-${{ matrix.platform }}.dmg"
           fi
 
       - name: Upload Artifacts
