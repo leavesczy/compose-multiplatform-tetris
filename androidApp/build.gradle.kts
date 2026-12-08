@@ -10,7 +10,9 @@ android {
     namespace = "github.leavesczy.compose_tetris"
     buildToolsVersion = "37.0.0"
     compileSdk {
-        version = release(version = 37)
+        version = release(version = 37) {
+            minorApiLevel = 2
+        }
     }
     defaultConfig {
         applicationId = "github.leavesczy.compose_tetris"
@@ -20,7 +22,7 @@ android {
             version = release(version = 37)
         }
         minSdk {
-            version = release(version = 23)
+            version = release(version = 24)
         }
     }
     buildFeatures.apply {
@@ -102,5 +104,5 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.jetbrains.compose.material3)
     implementation(libs.jetbrains.compose.material3.window.size)
-    implementation(projects.composeApp)
+    implementation(projects.shared)
 }

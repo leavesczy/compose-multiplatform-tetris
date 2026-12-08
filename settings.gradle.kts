@@ -20,5 +20,6 @@ plugins {
 }
 
 rootProject.name = "compose-multiplatform-tetris"
+include(":shared")
 include(":androidApp")
-include(":composeApp")
+include(":desktopApp")

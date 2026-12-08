@@ -20,21 +20,25 @@ permissions:
   contents: write
 
 jobs:
-  build-and-package:
+  build-desktop:
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
             platform: windows-x64
+            package_task: ":desktopApp:packageReleaseExe"
           - os: ubuntu-latest
             platform: linux-x64
+            package_task: ":desktopApp:packageReleaseDeb :desktopApp:packageReleaseRpm"
           - os: macos-15-intel
             platform: mac-x64
+            package_task: ":desktopApp:packageReleaseDmg"
           - os: macos-latest
             platform: mac-arm64
+            package_task: ":desktopApp:packageReleaseDmg"
     runs-on: ${{ matrix.os }}
-    name: Build ${{ matrix.platform }}
+    name: Desktop ${{ matrix.platform }}
 
     steps:
       - name: Checkout
@@ -45,35 +49,61 @@ jobs:
         with:
           java-version: "21"
           distribution: "zulu"
-          cache: "gradle"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Tune Gradle for CI runners
+        shell: bash
+        run: |
+          {
+            grep -vE '^(org\.gradle\.jvmargs|kotlin\.daemon\.jvmargs)=' gradle.properties || true
+            echo 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -XX:ReservedCodeCacheSize=512m -Dfile.encoding=UTF-8'
+            echo 'kotlin.daemon.jvmargs=-Xmx2g'
+          } > gradle.properties.ci
+          mv gradle.properties.ci gradle.properties
 
       - name: Grant execute permission for gradlew
+        if: runner.os != 'Windows'
         run: chmod +x gradlew
 
-      - name: Package Release Distribution
-        run: ./gradlew packageReleaseDistributionForCurrentOS
+      - name: Install Linux packaging tools
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fakeroot rpm
 
-      - if: matrix.os == 'ubuntu-latest'
-        name: Assemble Android Release
-        run: ./gradlew assembleRelease
+      - name: Create slim distributable and platform installer
+        shell: bash
+        run: ./gradlew :desktopApp:createReleaseDistributable ${{ matrix.package_task }}
 
       - name: Rename and Prepare Artifacts
         shell: bash
         run: |
-          OUT_DIR="composeApp/build/compose/binaries/main-release"
+          set -euo pipefail
+          OUT_DIR="desktopApp/build/compose/binaries/main-release"
+          APP_DIR="$OUT_DIR/app/compose-multiplatform-tetris"
           mkdir -p ./ready-to-upload
-          
+
+          if [ ! -d "$APP_DIR/runtime" ]; then
+            echo "Missing slim runtime at $APP_DIR/runtime"
+            exit 1
+          fi
+          if [ -f "$APP_DIR/runtime/bin/libcef.dll" ] || [ -f "$APP_DIR/runtime/lib/libcef.so" ]; then
+            echo "Refusing to publish a runtime that embeds JCEF/Chromium"
+            exit 1
+          fi
+
           if [ "${{ matrix.os }}" = "windows-latest" ]; then
-            mv $OUT_DIR/exe/*.exe ./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.exe
-            7z a -tzip ./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.zip ./$OUT_DIR/app/*
-          
+            mv "$OUT_DIR"/exe/*.exe "./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.exe"
+            7z a -tzip "./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.zip" "$APP_DIR"
+
           elif [ "${{ matrix.os }}" = "ubuntu-latest" ]; then
-            mv $OUT_DIR/rpm/*.rpm ./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.rpm
-            mv $OUT_DIR/deb/*.deb ./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.deb
-            mv androidApp/build/outputs/apk/release/*.apk ./ready-to-upload/compose-multiplatform-tetris-android.apk
-          
+            mv "$OUT_DIR"/rpm/*.rpm "./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.rpm"
+            mv "$OUT_DIR"/deb/*.deb "./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.deb"
+
           else
-            mv $OUT_DIR/dmg/*.dmg ./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.dmg
+            mv "$OUT_DIR"/dmg/*.dmg "./ready-to-upload/compose-multiplatform-tetris-${{ matrix.platform }}.dmg"
           fi
 
       - name: Upload Artifacts
@@ -83,8 +113,56 @@ jobs:
           path: ./ready-to-upload/*
           retention-days: 1
 
+  build-android:
+    runs-on: ubuntu-latest
+    name: Android
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v6
+        with:
+          java-version: "21"
+          distribution: "zulu"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: basic
+
+      - name: Tune Gradle for CI runners
+        shell: bash
+        run: |
+          {
+            grep -vE '^(org\.gradle\.jvmargs|kotlin\.daemon\.jvmargs)=' gradle.properties || true
+            echo 'org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -XX:ReservedCodeCacheSize=512m -Dfile.encoding=UTF-8'
+            echo 'kotlin.daemon.jvmargs=-Xmx2g'
+          } > gradle.properties.ci
+          mv gradle.properties.ci gradle.properties
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Assemble Android Release
+        run: ./gradlew :androidApp:assembleRelease
+
+      - name: Rename and Prepare Artifacts
+        shell: bash
+        run: |
+          mkdir -p ./ready-to-upload
+          mv androidApp/build/outputs/apk/release/*.apk ./ready-to-upload/compose-multiplatform-tetris-android.apk
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: artifacts-android
+          path: ./ready-to-upload/*
+          retention-days: 1
+
   release:
-    needs: [ build-and-package ]
+    needs: [ build-desktop, build-android ]
     runs-on: ubuntu-latest
     steps:
       - name: Download All Artifacts
@@ -99,7 +177,7 @@ jobs:
         run: echo "now=$(TZ='Asia/Shanghai' date +'%Y.%m.%d')" >> $GITHUB_OUTPUT
 
       - name: Create GitHub Release
-        uses: ncipollo/release-action@v1
+        uses: ncipollo/release-action@v1.21.0
         with:
           allowUpdates: true
           generateReleaseNotes: false
